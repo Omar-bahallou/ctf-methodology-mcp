@@ -5,9 +5,9 @@ Run via the one-line bootstrap (see README) or directly once `uv` is installed:
     uvx --from git+https://github.com/Omar-bahallou/ctf-methodology-mcp ctf-methodology-install
 
 Detects Claude Desktop, Cursor, Windsurf (JSON config merge) and Claude Code, OpenCode
-(their CLIs) on Linux / macOS / Windows, adds the server to each, then pre-downloads the
-embedding model so the first query is fast. Safe to re-run; it never overwrites a config
-file it cannot parse.
+(their CLIs) on Linux / macOS / Windows, then adds the server to each. Semantic dependencies
+are only included when the selected index requires them. Safe to re-run; it never overwrites
+a config file it cannot parse.
 """
 import argparse
 import json
@@ -20,7 +20,25 @@ from pathlib import Path
 
 REPO = "git+https://github.com/Omar-bahallou/ctf-methodology-mcp"
 NAME = "ctf-methodology"
-RUN = ["uvx", "--from", REPO, "ctf-methodology-mcp"]  # how every agent launches the server
+
+
+def _server_command(backend=None):
+    if backend is None:
+        metadata_path = Path(__file__).resolve().parent / "vectors_meta.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {
+            "backend": "fastembed-bge-large-en-v1.5"
+        }
+        backend = metadata.get("backend")
+    command = ["uvx"]
+    if backend == "fastembed-bge-large-en-v1.5":
+        command.extend(["--with", "fastembed"])
+    elif backend != "hash-ngram-v1":
+        raise ValueError(f"Unsupported vector backend: {backend!r}")
+    command.extend(["--from", REPO, "ctf-methodology-mcp"])
+    return command
+
+
+RUN = _server_command()  # how every agent launches the server
 ENTRY = {"command": RUN[0], "args": RUN[1:]}
 
 
@@ -78,10 +96,20 @@ def install_agents():
 
 
 def prefetch_model():
+    metadata_path = Path(__file__).resolve().parent / "vectors_meta.json"
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8")) if metadata_path.exists() else {
+        "backend": "fastembed-bge-large-en-v1.5"
+    }
+    if metadata.get("backend") == "hash-ngram-v1":
+        print("Bundled index uses offline lexical vectors; no embedding model download required.")
+        return
+    if metadata.get("backend") != "fastembed-bge-large-en-v1.5":
+        raise ValueError(f"Unsupported vector backend: {metadata.get('backend')!r}")
     try:
         from fastembed import TextEmbedding
     except ImportError:
-        print("  (fastembed not importable here — the model will download on first query instead)")
+        print("  (fastembed is optional here; the configured server installs it, and the model "
+              "downloads on first semantic query)")
         return
     print("Downloading embedding model BAAI/bge-large-en-v1.5 (~1.3 GB, one time, cached)...")
     next(iter(TextEmbedding("BAAI/bge-large-en-v1.5").query_embed("warm up")))
@@ -90,7 +118,7 @@ def prefetch_model():
 
 def main():
     ap = argparse.ArgumentParser(description="Install ctf-methodology into your MCP agents.")
-    ap.add_argument("--skip-model", action="store_true", help="don't pre-download the embedding model")
+    ap.add_argument("--skip-model", action="store_true", help="don't warm up an optional semantic model")
     args = ap.parse_args()
 
     if not shutil.which("uvx"):

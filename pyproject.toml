@@ -4,9 +4,11 @@ version = "1.0.0"
 description = "MCP server: search generalized cross-category CTF methodology cards."
 requires-python = ">=3.10"
 dependencies = [
-    "fastembed>=0.9,<0.10",
     "numpy>=1.24",
 ]
+
+[project.optional-dependencies]
+semantic = ["fastembed>=0.9,<0.10"]
 
 [project.scripts]
 ctf-methodology-mcp = "htb_methodology_mcp.server:main"
@@ -22,3 +24,4 @@ packages = ["htb_methodology_mcp"]
 [tool.hatch.build.targets.wheel.force-include]
 "htb_methodology_mcp/cards.json" = "htb_methodology_mcp/cards.json"
 "htb_methodology_mcp/vectors.npy" = "htb_methodology_mcp/vectors.npy"
+"htb_methodology_mcp/vectors_meta.json" = "htb_methodology_mcp/vectors_meta.json"

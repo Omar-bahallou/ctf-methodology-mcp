@@ -7,8 +7,8 @@ Input is a `.jsonl` (one card per line) OR a `.json` array of cards. Per card:
 
 To extend the shipped set: copy htb_methodology_mcp/cards.json, append your cards, then:
   uv run --with fastembed --with numpy python scripts/build_vectors.py my_cards.json
-It rewrites htb_methodology_mcp/{cards.json,vectors.npy}. Commit & push (or re-run the
-installer) and everyone gets the new data. No Qdrant, no server — just these two files.
+It rewrites cards.json, vectors.npy, and vectors_meta.json. Index metadata ensures queries
+use the same embedding backend used to build the vectors.
 """
 import json
 import hashlib
@@ -25,7 +25,16 @@ except ImportError:
 
 OUT = Path(__file__).resolve().parent.parent / "htb_methodology_mcp"
 FIELDS = ("machine_name", "category", "vuln_class", "phase", "signal", "recon_cues", "how_to_test",
-          "exploit", "payoff", "tools")
+          "exploit", "payoff", "tools", "source", "source_url", "confidence", "review_status",
+          "detection_ideas", "remediation", "ctf_formats")
+CARD_DEFAULTS = {"ctf_formats": ["jeopardy", "mixed"]}
+CTF_FORMATS = {"jeopardy", "attack-defense", "mixed"}
+PROVENANCE_DEFAULTS = {
+    "source": "Legacy project seed; no external source recorded",
+    "source_url": "",
+    "confidence": "unreviewed",
+    "review_status": "unreviewed",
+}
 
 
 def embed_text(c: dict) -> str:  # must match backend/index_methkb.card_embed_text
@@ -77,20 +86,44 @@ def main():
     for c in load_cards(Path(sys.argv[1])):
         if not c.get("vuln_class"):
             continue
-        cards.append({k: c.get(k, [] if k in ("recon_cues", "tools") else "") for k in FIELDS})
+        card = {
+            k: c.get(k, PROVENANCE_DEFAULTS.get(
+                k, CARD_DEFAULTS.get(k, [] if k in ("recon_cues", "tools") else "")
+            ))
+            for k in FIELDS
+        }
+        if not isinstance(card["ctf_formats"], list) or not set(card["ctf_formats"]) <= CTF_FORMATS:
+            sys.exit(f"invalid CTF format tags on {card['vuln_class']!r}: {card['ctf_formats']!r}")
+        if card["confidence"] not in ("high", "medium", "low", "unreviewed"):
+            sys.exit(f"invalid confidence on {card['vuln_class']!r}: {card['confidence']!r}")
+        if card["review_status"] not in ("source-reviewed", "unreviewed"):
+            sys.exit(f"invalid review status on {card['vuln_class']!r}: {card['review_status']!r}")
+        if card["review_status"] == "source-reviewed":
+            if card["confidence"] == "unreviewed" or not card["source"]:
+                sys.exit(f"source-reviewed card {card['vuln_class']!r} needs a source and confidence")
+            if not isinstance(card["source_url"], str) or not card["source_url"].startswith("https://"):
+                sys.exit(f"source-reviewed card {card['vuln_class']!r} needs an HTTPS source URL")
+            if not card["detection_ideas"] or not card["remediation"]:
+                sys.exit(f"source-reviewed card {card['vuln_class']!r} needs detection and remediation guidance")
+        cards.append(card)
         texts.append(embed_text(c))
     if not cards:
         sys.exit("no cards with a 'vuln_class' found")
     if TextEmbedding is not None:
         print(f"{len(cards)} cards; embedding with bge-large (CPU, downloads once)...")
         vecs = np.array(list(TextEmbedding("BAAI/bge-large-en-v1.5").embed(texts, batch_size=16)), dtype=np.float32)
+        backend = "fastembed-bge-large-en-v1.5"
     else:
         print(f"{len(cards)} cards; fastembed unavailable, using offline lexical vectors...")
         vecs = np.array([hash_embed(text) for text in texts], dtype=np.float32)
+        backend = "hash-ngram-v1"
     vecs /= np.linalg.norm(vecs, axis=1, keepdims=True) + 1e-12  # unit-norm -> dot == cosine
     np.save(OUT / "vectors.npy", vecs)
     (OUT / "cards.json").write_text(json.dumps(cards), encoding="utf-8")
-    print(f"wrote {OUT / 'cards.json'} and vectors.npy {vecs.shape}")
+    (OUT / "vectors_meta.json").write_text(
+        json.dumps({"backend": backend}, indent=2), encoding="utf-8"
+    )
+    print(f"wrote cards.json, vectors.npy {vecs.shape}, and vectors_meta.json ({backend})")
 
 
 if __name__ == "__main__":
