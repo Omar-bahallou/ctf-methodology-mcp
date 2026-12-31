@@ -1,0 +1,24 @@
+[project]
+name = "ctf-methodology-mcp"
+version = "1.0.0"
+description = "MCP server: search generalized cross-category CTF methodology cards."
+requires-python = ">=3.10"
+dependencies = [
+    "fastembed>=0.9,<0.10",
+    "numpy>=1.24",
+]
+
+[project.scripts]
+ctf-methodology-mcp = "htb_methodology_mcp.server:main"
+ctf-methodology-install = "htb_methodology_mcp.install:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["htb_methodology_mcp"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"htb_methodology_mcp/cards.json" = "htb_methodology_mcp/cards.json"
+"htb_methodology_mcp/vectors.npy" = "htb_methodology_mcp/vectors.npy"
